@@ -2,9 +2,32 @@
 {% block title %}Memberships{% endblock %}
 
 {% block content %}
-<div class="page-header">
-    <h1>Membership Signups</h1>
-    <p class="text-muted">Manage ACM membership applications</p>
+<div class="page-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+    <div>
+        <h1>Membership Signups</h1>
+        <p class="text-muted">Manage ACM membership applications</p>
+    </div>
+    {% if memberships %}
+    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <button type="button" onclick="exportMembershipsExcel()" id="exportExcelBtn" class="btn btn-primary btn-sm"
+            style="display: inline-flex; align-items: center; gap: 0.4rem;">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Export Excel
+        </button>
+        <form method="POST" action="{{ url_for('admin.clear_memberships') }}"
+            data-status="{{ current_status }}" data-count="{{ memberships|length }}"
+            onsubmit="return confirmClearMemberships(this);" style="margin: 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="status" value="{{ current_status }}">
+            <button type="submit" class="btn btn-danger btn-sm">Clear Records</button>
+        </form>
+    </div>
+    {% endif %}
 </div>
 
 <!-- Filter Tabs -->
@@ -26,6 +49,7 @@
 {% if memberships %}
 <form id="bulkForm" method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="status" value="{{ current_status }}">
     <!-- Bulk Actions -->
     <div class="bulk-actions glass-card"
         style="margin-bottom: 1rem; padding: 1rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
@@ -59,6 +83,11 @@
                 Move to Pending
             </button>
             {% endif %}
+            <button type="submit" formaction="{{ url_for('admin.delete_memberships_bulk') }}"
+                class="btn btn-danger btn-sm" id="deleteSelectedBtn" disabled
+                onclick="return confirmDeleteSelectedMemberships();">
+                Delete Selected
+            </button>
         </div>
     </div>
 
@@ -222,10 +251,12 @@
         const archiveBtn = document.getElementById('archiveBtn');
         const unarchiveBtn = document.getElementById('unarchiveBtn');
         const downloadBtn = document.getElementById('downloadBtn');
+        const deleteSelectedBtn = document.getElementById('deleteSelectedBtn');
 
         if (archiveBtn) archiveBtn.disabled = count === 0;
         if (unarchiveBtn) unarchiveBtn.disabled = count === 0;
         if (downloadBtn) downloadBtn.disabled = count === 0;
+        if (deleteSelectedBtn) deleteSelectedBtn.disabled = count === 0;
 
         // Update select all checkbox state
         const allCheckboxes = document.querySelectorAll('.row-checkbox');
@@ -302,5 +333,64 @@
             });
         }
     }
+
+    function exportMembershipsExcel() {
+        const btn = document.getElementById('exportExcelBtn');
+        const originalHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.textContent = 'Exporting...';
+
+        fetch('{{ url_for("admin.export_memberships_data", status=current_status) }}')
+            .then(response => response.json())
+            .then(data => {
+                const wsData = [data.headers].concat(data.rows);
+                const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+                const colWidths = data.headers.map((h, idx) => {
+                    let maxLen = h.length;
+                    data.rows.forEach(row => {
+                        if (row[idx] && String(row[idx]).length > maxLen) {
+                            maxLen = String(row[idx]).length;
+                        }
+                    });
+                    return { wch: Math.min(maxLen + 4, 50) };
+                });
+                ws['!cols'] = colWidths;
+
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, 'Memberships');
+                XLSX.writeFile(wb, 'acm_memberships_' + (data.status || 'all') + '.xlsx');
+
+                btn.disabled = false;
+                btn.innerHTML = originalHtml;
+            })
+            .catch(err => {
+                alert('Error exporting: ' + err.message);
+                btn.disabled = false;
+                btn.innerHTML = originalHtml;
+            });
+    }
+
+    function confirmDeleteSelectedMemberships() {
+        const count = document.querySelectorAll('.row-checkbox:checked').length;
+        if (count === 0) return false;
+        if (!confirm('Delete ' + count + ' selected membership record(s)?')) {
+            return false;
+        }
+        return confirm('Final confirmation: Permanently delete ' + count + ' selected membership record(s)? This cannot be undone.');
+    }
+
+    function confirmClearMemberships(form) {
+        const status = form.getAttribute('data-status');
+        const count = form.getAttribute('data-count');
+        const label = status === 'all' ? 'all' : status;
+        if (!confirm('Clear ' + count + ' ' + label + ' membership record(s)?')) {
+            return false;
+        }
+        return confirm('Final confirmation: Permanently delete all ' + count + ' ' + label + ' membership record(s)? This cannot be undone.');
+    }
 </script>
+{% if memberships %}
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+{% endif %}
 {% endblock %}

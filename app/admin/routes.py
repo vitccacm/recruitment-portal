@@ -1404,6 +1404,102 @@ def delete_membership(membership_id):
     return redirect(url_for('admin.memberships'))
 
 
+@bp.route('/memberships/export-data')
+@login_required
+@super_admin_required
+def export_memberships_data():
+    """Return membership signups as JSON for client-side Excel export"""
+    from flask import jsonify
+
+    status_filter = request.args.get('status', 'all')
+    query = Membership.query
+
+    if status_filter == 'pending':
+        query = query.filter_by(is_archived=False)
+    elif status_filter == 'archived':
+        query = query.filter_by(is_archived=True)
+
+    memberships = query.order_by(Membership.created_at.desc()).all()
+
+    headers = ['First Name', 'Last Name', 'Email', 'Status', 'Signed Up']
+    rows = [
+        [
+            m.first_name or '',
+            m.last_name or '',
+            m.email or '',
+            'Approved' if m.is_archived else 'Pending',
+            m.created_at.strftime('%Y-%m-%d %H:%M') if m.created_at else ''
+        ]
+        for m in memberships
+    ]
+
+    return jsonify({
+        'status': status_filter,
+        'headers': headers,
+        'rows': rows
+    })
+
+
+@bp.route('/memberships/delete-bulk', methods=['POST'])
+@login_required
+@super_admin_required
+def delete_memberships_bulk():
+    """Bulk delete selected memberships"""
+    membership_ids = request.form.getlist('membership_ids')
+    status_filter = request.form.get('status', 'all')
+
+    if not membership_ids:
+        flash('No memberships selected.', 'error')
+        return redirect(url_for('admin.memberships', status=status_filter))
+
+    try:
+        ids = [int(mid) for mid in membership_ids]
+        deleted_count = Membership.query.filter(Membership.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Failed to delete selected memberships: {str(e)}', 'error')
+        return redirect(url_for('admin.memberships', status=status_filter))
+
+    ActionLog.log(
+        action='delete_memberships_bulk',
+        area='memberships',
+        details={'deleted_count': deleted_count, 'membership_ids': ids}
+    )
+    flash(f'{deleted_count} membership(s) deleted.', 'success')
+    return redirect(url_for('admin.memberships', status=status_filter))
+
+
+@bp.route('/memberships/clear', methods=['POST'])
+@login_required
+@super_admin_required
+def clear_memberships():
+    """Delete all membership records (optionally filtered by status)"""
+    status_filter = request.form.get('status', 'all')
+
+    try:
+        query = Membership.query
+        if status_filter == 'pending':
+            query = query.filter_by(is_archived=False)
+        elif status_filter == 'archived':
+            query = query.filter_by(is_archived=True)
+
+        deleted_count = query.delete(synchronize_session=False)
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Failed to clear membership records: {str(e)}', 'error')
+        return redirect(url_for('admin.memberships', status=status_filter))
+
+    ActionLog.log(
+        action='clear_memberships',
+        area='memberships',
+        details={'deleted_count': deleted_count, 'status_filter': status_filter}
+    )
+    flash(f'Cleared {deleted_count} membership record(s).', 'success')
+    return redirect(url_for('admin.memberships', status=status_filter))
+
+
 @bp.route('/memberships/<int:membership_id>/approve', methods=['POST'])
 @login_required
 @super_admin_required
